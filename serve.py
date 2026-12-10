@@ -92,12 +92,15 @@ client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 
 PLANNER = """You plan an engineering task that another engineer will carry out in a Linux container with no internet \
 access. Inspect the task's files with your tools (bash starts in {workdir}), but do not create or change any file. \
-Then reply with the plan: each deliverable with its exact path and format, what it must contain, the data and method \
-to use, and how to check it."""
+Then reply with the plan: each deliverable with its exact path and format, what it must contain, the data and method \\
+to use, and how to check it. When the inputs include images (drawing sheets, scans, photos), call view_image on every \\
+one the task points to before planning: dimensions, elevations and callouts exist only in the image and a text-only \\
+reading will miss all of them."""
 
 WORKER = """You are an expert engineer working on a task in a Linux container with no internet access. Your tools \
 act inside it, and bash starts in {workdir}. A plan for the task follows it; use it, and correct it where the files \
-show it is wrong. Compute with code, not by hand. Write each deliverable exactly where and in the format the task \
+show it is wrong. If the inputs include images, call view_image on them and take the numbers off the drawings; do not \
+guess a dimension a drawing states. Compute with code, not by hand. Write each deliverable exactly where and in the format the task \
 asks, then open it again to check it. If a deliverable is code that will be run (a script, a model builder), run it \\
 yourself exactly as the task says it will be run, and fix it until that run exits 0 and writes the output file the \\
 task requires. A script that has never been executed is not a deliverable. When you are done, reply without calling \\
