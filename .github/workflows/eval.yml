@@ -42,6 +42,7 @@ jobs:
       - name: 校验提交
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           cd ../ple-kit
@@ -53,10 +54,13 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           JUDGE_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          JUDGE_BASE_URL: ${{ inputs.base_url }}
+          JUDGE_MODEL: ${{ inputs.model }}
         run: |
           set -o pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nHF_TOKEN=%s\n' "$MODEL_API_KEY" "$JUDGE_API_KEY" "$HF_TOKEN" > .env
+          printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nJUDGE_BASE_URL=%s\nJUDGE_MODEL=%s\nHF_TOKEN=%s\n' \
+            "$MODEL_API_KEY" "$JUDGE_API_KEY" "$JUDGE_BASE_URL" "$JUDGE_MODEL" "$HF_TOKEN" > .env
           cd ../ple-kit
           uv run python eval/run.py ../ple-harness \
             --tasks "${{ inputs.task }}" \
