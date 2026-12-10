@@ -16,6 +16,10 @@ on:
         description: "模型名（写在 model_api 里，形如 openai-compatible/<model>）"
         required: false
         default: "deepseek/deepseek-chat"
+      trials:
+        description: "同一 job 内并行的任务数"
+        required: false
+        default: "3"
 
 jobs:
   eval:
@@ -66,6 +70,7 @@ jobs:
           uv run python eval/run.py ../ple-harness \
             --tasks "${{ inputs.task }}" \
             --attempts 1 \
+            --trials ${{ inputs.trials }} \
             --model-base-url "${{ inputs.base_url }}" \
             --env-file ../ple-harness/.env \
             --out /home/runner/runs/ci 2>&1
