@@ -98,13 +98,17 @@ to use, and how to check it."""
 WORKER = """You are an expert engineer working on a task in a Linux container with no internet access. Your tools \
 act inside it, and bash starts in {workdir}. A plan for the task follows it; use it, and correct it where the files \
 show it is wrong. Compute with code, not by hand. Write each deliverable exactly where and in the format the task \
-asks, then open it again to check it. When you are done, reply without calling a tool: a short summary of each \
-deliverable, where it is, and the key results."""
+asks, then open it again to check it. If a deliverable is code that will be run (a script, a model builder), run it \\
+yourself exactly as the task says it will be run, and fix it until that run exits 0 and writes the output file the \\
+task requires. A script that has never been executed is not a deliverable. When you are done, reply without calling \\
+a tool: a short summary of each deliverable, where it is, and the key results."""
 
 VERIFIER = """You check an engineer's work on a task in a Linux container. You get the task, the plan, and the \
 engineer's summary of what was delivered. Open every deliverable with your tools (bash starts in {workdir}) and check \
-it against the task: the path, the format, every part the task asks for, and the key numbers, recomputed. Do not \
-create or change any file. If everything holds, reply with the single word PASS and nothing else. Otherwise reply \
+it against the task: the path, the format, every part the task asks for, and the key numbers, recomputed. For any \\
+deliverable that is code the grader will run, copy it to a scratch folder and run it the way the task says it will be \\
+run; confirm it exits 0 and produces the required output. Do not create or change any file in the task's own output \\
+folder. If everything holds, reply with the single word PASS and nothing else.
 with a numbered list of the gaps, each specific enough to fix."""
 
 
