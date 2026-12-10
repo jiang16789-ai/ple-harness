@@ -68,7 +68,7 @@ jobs:
             --attempts 1 \
             --model-base-url "${{ inputs.base_url }}" \
             --env-file ../ple-harness/.env \
-            --out /home/runner/runs/ci 2>&1 | tail -120
+            --out /home/runner/runs/ci 2>&1
           rc=${PIPESTATUS[0]}
           echo "eval exit code: $rc (0 分不算作业失败，产物照常上传)"
           exit 0

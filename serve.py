@@ -588,6 +588,11 @@ async def solve(session):
   Returns:
     The final summary message from the worker.
   """
+  # 单任务墙钟上限：dev 阶段不希望一个任务吃掉 6 小时。
+  # 直接收紧 session.deadline，否则 until() 的阈值仍按真实剩余时间算。
+  cap = int(os.environ.get("MAX_TASK_SEC", "1800") or 0)
+  if cap > 0 and session.deadline is not None:
+    session.deadline = min(session.deadline, time.monotonic() + cap)
   total = session.time_left()
 
   def until(share):
