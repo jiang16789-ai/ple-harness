@@ -1,0 +1,75 @@
+name: dev-eval
+
+# 在 GitHub Actions 的 Ubuntu runner 上跑 PLE 的 dev 任务（本机没有 Docker）。
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "dev task id (逗号分隔可跑多个)"
+        required: true
+        default: "data-hall-mep-routing"
+      base_url:
+        description: "OpenAI 兼容的模型地址"
+        required: false
+        default: "https://openrouter.ai/api/v1"
+      model:
+        description: "模型名（写在 model_api 里，形如 openai-compatible/<model>）"
+        required: false
+        default: "deepseek/deepseek-chat"
+
+jobs:
+  eval:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 磁盘与 Docker
+        run: |
+          df -h / | tail -1
+          docker version --format '{{.Server.Version}}'
+
+      - name: 安装 uv 与 Harbor
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv --version
+          uv tool install harbor==0.20.0 --with websockets
+
+      - name: 拉取比赛 kit
+        run: git clone --depth 1 https://github.com/google-research/ple --depth 1 ../ple-kit
+
+      - name: 校验提交
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd ../ple-kit
+          uv sync --quiet
+          uv run python -m kit check ../ple-harness || true
+
+      - name: 跑 dev 任务
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          JUDGE_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nHF_TOKEN=%s\n' "$MODEL_API_KEY" "$JUDGE_API_KEY" "$HF_TOKEN" > .env
+          cd ../ple-kit
+          uv run python eval/run.py ../ple-harness \
+            --tasks "${{ inputs.task }}" \
+            --attempts 1 \
+            --model-base-url "${{ inputs.base_url }}" \
+            --env-file ../ple-harness/.env \
+            --out ../ple-harness/runs/ci 2>&1 | tail -120
+
+      - name: 上传结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runs
+          path: |
+            runs/
+            artifacts/
+          if-no-files-found: warn
