@@ -144,6 +144,7 @@ TOOLS = [
         command="string",
     ),
     tool("read_file", "Read a text file.", path="string"),
+    tool("view_image", "View a PNG or JPEG (a drawing sheet, a photo) as an image.", path="string"),
     tool(
         "write_file",
         "Create or overwrite a file; parent folders are created.",
@@ -151,7 +152,7 @@ TOOLS = [
         content="string",
     ),
 ]
-READ_ONLY = TOOLS[:2]
+READ_ONLY = [TOOLS[0], TOOLS[1], TOOLS[2]]  # bash, read_file, view_image
 
 
 class MCPClient:
@@ -253,6 +254,13 @@ class MCPClient:
 
 MCP = None
 
+# 视觉：图纸类任务的核心。Stage 2 用的 google-cloud 模型都有视觉；
+# 本地用纯文本模型时降级为提示，避免 400。
+VISION = any(k in os.environ.get("MODEL_NAME", "").lower()
+             for k in ("gemini", "claude", "gpt-4o", "gpt-5", "glm-4", "qwen-vl", "pixtral"))
+PENDING_IMAGES: list[tuple[str, str]] = []
+MAX_IMAGE_BYTES = 4_000_000
+
 
 
 def clip(text):
@@ -335,6 +343,16 @@ async def run_tool(session, fn):
     if name == "bash":
       result = await session.exec(args["command"])
       return clip(f"exit code {result['exit_code']}\n{result['output']}")
+    if name == "view_image":
+      data = await session.read_file(args["path"])
+      if len(data) > MAX_IMAGE_BYTES:
+        return f"error: {args['path']} is {len(data)} bytes, over the {MAX_IMAGE_BYTES} limit"
+      if not VISION:
+        return (f"error: the model {MODEL} cannot view images. Work from text only:"
+                " use bash (e.g. python with PIL/pytesseract if installed) to extract what you need.")
+      mime = "image/png" if args["path"].lower().endswith(".png") else "image/jpeg"
+      PENDING_IMAGES.append((mime, base64.b64encode(data).decode()))
+      return f"image {args['path']} attached ({len(data)} bytes)"
     if name == "read_file":
       return clip(
           (await session.read_file(args["path"])).decode("utf-8", "replace")
@@ -537,6 +555,13 @@ async def agent(session, messages, tools, until, final=False):
       messages.append(
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
+    if PENDING_IMAGES:
+      parts = [{"type": "text", "text": "Images the tools attached above:"}]
+      parts += [{"type": "image_url",
+                 "image_url": {"url": f"data:{mime};base64,{b64}"}}
+                for mime, b64 in PENDING_IMAGES[:6]]
+      messages.append({"role": "user", "content": parts})
+      PENDING_IMAGES.clear()
     if left is not None:
       messages[-1]["content"] += (
           f"\n[{int((session.time_left() - until) // 60)} minutes left for this"
