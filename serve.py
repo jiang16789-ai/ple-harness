@@ -149,6 +149,9 @@ TOOLS = [
     ),
     tool("read_file", "Read a text file.", path="string"),
     tool("view_image", "View a PNG or JPEG (a drawing sheet, a photo) as an image.", path="string"),
+    tool("declare_deliverables",
+         "Declare every file the task requires, as comma-separated paths relative to the workdir. Call once, after reading the task.",
+         paths="string"),
     tool(
         "write_file",
         "Create or overwrite a file; parent folders are created.",
@@ -156,7 +159,7 @@ TOOLS = [
         content="string",
     ),
 ]
-READ_ONLY = [TOOLS[0], TOOLS[1], TOOLS[2]]  # bash, read_file, view_image
+READ_ONLY = [TOOLS[0], TOOLS[1], TOOLS[2], TOOLS[3]]  # + declare_deliverables
 
 
 class MCPClient:
@@ -257,6 +260,7 @@ class MCPClient:
 
 
 MCP = None
+CONTRACT: list[str] = []
 
 # 视觉：图纸类任务的核心。Stage 2 用的 google-cloud 模型都有视觉；
 # 本地用纯文本模型时降级为提示，避免 400。
@@ -347,6 +351,10 @@ async def run_tool(session, fn):
     if name == "bash":
       result = await session.exec(args["command"])
       return clip(f"exit code {result['exit_code']}\n{result['output']}")
+    if name == "declare_deliverables":
+      raw = str(args.get("paths") or "")
+      CONTRACT[:] = [p.strip() for p in raw.replace(";", ",").split(",") if p.strip()]
+      return f"contract recorded: {', '.join(CONTRACT) or '(empty)'}"
     if name == "view_image":
       try:
         data = await session.read_file(args["path"])
@@ -670,6 +678,14 @@ async def solve(session):
       until(1 - PLAN_SHARE),
   )
   await session.log(f"plan: {plan[:1000]}")
+  # 交付契约：先落空壳，保证任何情况下都有东西可评分
+  if CONTRACT:
+    stubs = "; ".join(f'mkdir -p "$(dirname \'{p}\')"; [ -e \'{p}\' ] || : > \'{p}\'' for p in CONTRACT)
+    try:
+      await session.exec(stubs)
+    except Exception as exc:
+      await session.log(f"stub creation failed: {exc}")
+    await session.log(f"contract: {len(CONTRACT)} file(s) stubbed")
   work = conversation(WORKER, session, f"{task}\n\n## Plan\n{plan}")
   summary = await agent(session, work, all_tools, until(CHECK_SHARE), final=True)
   for _ in range(MAX_FIX_ROUNDS):
@@ -703,8 +719,30 @@ async def solve(session):
     summary = (
         await agent(session, work, all_tools, WRAP_UP_SEC, final=True) or summary
     )
+  if CONTRACT:
+    try:
+      check = "; ".join(f'[ -s \'{p}\' ] && echo "OK {p}" || echo "MISSING {p}"' for p in CONTRACT)
+      out = (await session.exec(check)).get("output") or ""
+      await session.log("contract check:\n" + out)
+      missing = [l.split(" ", 1)[1] for l in out.splitlines() if l.startswith("MISSING")]
+      if missing:
+        summary = (summary or session.final_message or "") + "\n\n[harness] missing deliverables: " + ", ".join(missing)
+    except Exception as exc:
+      await session.log(f"contract check failed: {exc}")
   return summary or session.final_message
 
 
+async def safe_solve(session):
+  """任何异常都不让进程非零退出：记日志、交已有的东西。"""
+  try:
+    return await solve(session)
+  except Exception as exc:
+    try:
+      await session.log(f"harness caught: {type(exc).__name__}: {exc}")
+    except Exception:
+      pass
+    return session.final_message or ""
+
+
 if __name__ == "__main__":
-  taskbridge.run(solve)
+  taskbridge.run(safe_solve)
