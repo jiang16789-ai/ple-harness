@@ -54,6 +54,7 @@ jobs:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           JUDGE_API_KEY: ${{ secrets.MODEL_API_KEY }}
         run: |
+          set -o pipefail
           export PATH="$HOME/.local/bin:$PATH"
           printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nHF_TOKEN=%s\n' "$MODEL_API_KEY" "$JUDGE_API_KEY" "$HF_TOKEN" > .env
           cd ../ple-kit
@@ -62,7 +63,7 @@ jobs:
             --attempts 1 \
             --model-base-url "${{ inputs.base_url }}" \
             --env-file ../ple-harness/.env \
-            --out ../ple-harness/runs/ci 2>&1 | tail -120
+            --out /home/runner/runs/ci 2>&1 | tail -120
 
       - name: 上传结果
         if: always()
@@ -70,6 +71,6 @@ jobs:
         with:
           name: runs
           path: |
-            runs/
+            /home/runner/runs/
             artifacts/
           if-no-files-found: warn
