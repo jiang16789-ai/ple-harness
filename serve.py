@@ -348,7 +348,17 @@ async def run_tool(session, fn):
       result = await session.exec(args["command"])
       return clip(f"exit code {result['exit_code']}\n{result['output']}")
     if name == "view_image":
-      data = await session.read_file(args["path"])
+      try:
+        data = await session.read_file(args["path"])
+      except taskbridge.TaskError:
+        parent = os.path.dirname(args["path"]) or "."
+        listing = ""
+        try:
+          listing = (await session.exec(f"ls -la {parent} 2>&1 | head -40"))["output"]
+        except Exception:
+          pass
+        return (f"error: {args['path']} does not exist. Files under {parent}:\n{listing}")
+
       if len(data) > MAX_IMAGE_BYTES:
         return f"error: {args['path']} is {len(data)} bytes, over the {MAX_IMAGE_BYTES} limit"
       if not VISION:
