@@ -559,17 +559,24 @@ async def agent(session, messages, tools, until, final=False):
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
     if PENDING_IMAGES:
-      parts = [{"type": "text", "text": "Images the tools attached above:"}]
-      parts += [{"type": "image_url",
-                 "image_url": {"url": f"data:{mime};base64,{b64}"}}
-                for mime, b64 in PENDING_IMAGES[:6]]
-      messages.append({"role": "user", "content": parts})
-      PENDING_IMAGES.clear()
+      batch = PENDING_IMAGES[:6]
+      del PENDING_IMAGES[:6]
+      messages.append({"role": "user", "content":
+                       [{"type": "text", "text": "Images the tools attached above:"}]
+                       + [{"type": "image_url",
+                           "image_url": {"url": f"data:{mime};base64,{b64}"}}
+                          for mime, b64 in batch]})
     if left is not None:
-      messages[-1]["content"] += (
-          f"\n[{int((session.time_left() - until) // 60)} minutes left for this"
-          " step]"
-      )
+      note = (f"\n[{int((session.time_left() - until) // 60)} minutes left for this"
+              " step]")
+      last = messages[-1]
+      content = last.get("content")
+      if content is None:
+        last["content"] = note
+      elif isinstance(content, str):
+        last["content"] = content + note
+      else:
+        content.append({"type": "text", "text": note})
 
 
 async def solve(session):
