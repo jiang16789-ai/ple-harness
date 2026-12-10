@@ -28,7 +28,9 @@ not to modify any files.
 """
 
 import asyncio
+import base64
 import json
+import re
 import os
 import re
 
@@ -148,6 +150,107 @@ TOOLS = [
 READ_ONLY = TOOLS[:2]
 
 
+class MCPClient:
+  """从任务容器里通过 relay 调 MCP 服务器的最小客户端。
+
+  任务的 MCP 服务器只在容器内可达，所以所有请求都走 session.http。
+  """
+
+  def __init__(self, session):
+    self.session = session
+    self.servers = list(session.mcp_servers)
+    self.tools = []
+    self.routes = {}
+    self.sids = {}
+    self._n = 0
+
+  async def _post(self, url, payload):
+    self._n += 1
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    if self.sids.get(url):
+      headers["Mcp-Session-Id"] = self.sids[url]
+    r = await self.session.http(url, "POST", headers,
+                                json.dumps(payload).encode(), 120)
+    for k, v in (r.get("headers") or {}).items():
+      if k.lower() == "mcp-session-id":
+        self.sids[url] = v
+    return self._messages(r.get("body") or b"")
+
+  @staticmethod
+  def _messages(raw):
+    text = raw.decode("utf-8", "replace")
+    out = []
+    for chunk in text.split("\n\n"):
+      data = [l[5:].strip() for l in chunk.splitlines() if l.startswith("data:")]
+      if not data:
+        continue
+      try:
+        m = json.loads("\n".join(data))
+      except ValueError:
+        continue
+      out.extend(m if isinstance(m, list) else [m])
+    if not out:
+      try:
+        m = json.loads(text)
+        out.extend(m if isinstance(m, list) else [m])
+      except ValueError:
+        pass
+    return out
+
+  async def _rpc(self, url, method, params):
+    rid = self._n + 1
+    msgs = await self._post(url, {"jsonrpc": "2.0", "id": rid,
+                                  "method": method, "params": params})
+    for m in msgs:
+      if m.get("id") == rid:
+        if "error" in m:
+          raise taskbridge.TaskError(str(m["error"]))
+        return m.get("result") or {}
+    return {}
+
+  async def start(self):
+    """握手并把每个 MCP 工具变成一个 OpenAI 函数工具。"""
+    for s in self.servers:
+      url = s.get("url")
+      if not url:
+        continue
+      try:
+        await self._rpc(url, "initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "ple-harness", "version": "1"}})
+        await self._post(url, {"jsonrpc": "2.0",
+                               "method": "notifications/initialized"})
+        res = await self._rpc(url, "tools/list", {})
+      except Exception as exc:
+        await self.session.log(f"mcp {s.get('name')}: {type(exc).__name__}: {exc}")
+        continue
+      for t in res.get("tools") or []:
+        orig = t.get("name")
+        if not orig:
+          continue
+        name = "mcp_" + re.sub(r"[^A-Za-z0-9_-]", "_",
+                               f"{s.get('name', 'srv')}_{orig}")[:50]
+        self.tools.append({"type": "function", "function": {
+            "name": name,
+            "description": (t.get("description") or "")[:900],
+            "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
+        self.routes[name] = (url, orig)
+
+  async def call(self, name, args):
+    url, orig = self.routes[name]
+    res = await self._rpc(url, "tools/call", {"name": orig, "arguments": args})
+    parts = [str(i.get("text") or "") for i in (res.get("content") or [])
+             if isinstance(i, dict) and i.get("type") == "text"]
+    return "\n".join(parts) if parts else json.dumps(res)[:4000]
+
+
+MCP = None
+
+
+
 def clip(text):
   """Truncates `text` in the middle if it exceeds `RESULT_CHARS` characters.
 
@@ -237,6 +340,8 @@ async def run_tool(session, fn):
           f"wrote {await session.write_file(args['path'], args['content'])}"
           f" bytes to {args['path']}"
       )
+    if MCP is not None and name in MCP.routes:
+      return clip(await MCP.call(name, args))
     return f"error: there is no tool named {name}"
   # ValueError: content with an unpaired surrogate
   except (taskbridge.TaskError, KeyError, ValueError) as exc:
@@ -470,16 +575,24 @@ async def solve(session):
     left = session.time_left()
     return left is None or left - wrap_up >= MIN_STEP_SEC
 
+  global MCP
+  MCP = MCPClient(session)
+  await MCP.start()
+  read_tools = READ_ONLY + MCP.tools
+  all_tools = TOOLS + MCP.tools
+  if MCP.tools:
+    await session.log(f"mcp tools: {', '.join(t['function']['name'] for t in MCP.tools)}")
+
   task = session.instruction
   plan = await agent(
       session,
       conversation(PLANNER, session, task),
-      READ_ONLY,
+      read_tools,
       until(1 - PLAN_SHARE),
   )
   await session.log(f"plan: {plan[:1000]}")
   work = conversation(WORKER, session, f"{task}\n\n## Plan\n{plan}")
-  summary = await agent(session, work, TOOLS, until(CHECK_SHARE), final=True)
+  summary = await agent(session, work, all_tools, until(CHECK_SHARE), final=True)
   for _ in range(MAX_FIX_ROUNDS):
     if not time_for(until(CHECK_SHARE / 2)):
       break
@@ -490,7 +603,7 @@ async def solve(session):
     verdict = await agent(
         session,
         conversation(VERIFIER, session, review),
-        READ_ONLY,
+        read_tools,
         until(CHECK_SHARE / 2),
     )
     await session.log(f"verifier: {verdict[:1000]}")
@@ -509,7 +622,7 @@ async def solve(session):
         ),
     })
     summary = (
-        await agent(session, work, TOOLS, WRAP_UP_SEC, final=True) or summary
+        await agent(session, work, all_tools, WRAP_UP_SEC, final=True) or summary
     )
   return summary or session.final_message
 
