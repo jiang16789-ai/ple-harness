@@ -13,7 +13,7 @@
 # limitations under the License.
 
 name: ple-harness
-model_api: openai-compatible/deepseek/deepseek-chat
+model_api: openai-compatible/google/gemini-2.5-flash-lite
 model_base_url: https://openrouter.ai/api/v1
 install: >-
   uv venv --python 3.12 /opt/harness/venv
