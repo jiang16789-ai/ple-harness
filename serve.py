@@ -364,8 +364,25 @@ async def run_tool(session, fn):
       if not VISION:
         return (f"error: the model {MODEL} cannot view images. Work from text only:"
                 " use bash (e.g. python with PIL/pytesseract if installed) to extract what you need.")
+      # 图纸常是几 MB 的 PNG：先在容器里压到 1600px 的 JPEG 再传，
+      # 否则一次性 base64 会超过接口的体积上限，被静默丢掉。
+      if len(data) > 1_200_000:
+        small = "/tmp/_view.jpg"
+        cmd = ("python3 - <<'PY'\n"
+               "from PIL import Image\n"
+               f"im = Image.open({args['path']!r}).convert('RGB')\n"
+               "im.thumbnail((1600, 1600))\n"
+               f"im.save({small!r}, quality=85)\n"
+               "print('ok')\n"
+               "PY")
+        r = await session.exec(cmd)
+        if "ok" in (r.get("output") or ""):
+          data = await session.read_file(small)
       mime = "image/png" if args["path"].lower().endswith(".png") else "image/jpeg"
+      if len(data) > 1_200_000:
+        mime = "image/jpeg"
       PENDING_IMAGES.append((mime, base64.b64encode(data).decode()))
+      await session.log(f"view_image {args['path']}: attaching {len(data)/1e6:.2f} MB")
       return f"image {args['path']} attached ({len(data)} bytes)"
     if name == "read_file":
       return clip(
@@ -577,8 +594,8 @@ async def agent(session, messages, tools, until, final=False):
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
     if PENDING_IMAGES:
-      batch = PENDING_IMAGES[:6]
-      del PENDING_IMAGES[:6]
+      batch = PENDING_IMAGES[:1]
+      del PENDING_IMAGES[:1]
       messages.append({"role": "user", "content":
                        [{"type": "text", "text": "Images the tools attached above:"}]
                        + [{"type": "image_url",
