@@ -62,12 +62,16 @@ jobs:
           printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nJUDGE_BASE_URL=%s\nJUDGE_MODEL=%s\nHF_TOKEN=%s\n' \
             "$MODEL_API_KEY" "$JUDGE_API_KEY" "$JUDGE_BASE_URL" "$JUDGE_MODEL" "$HF_TOKEN" > .env
           cd ../ple-kit
+          set +e
           uv run python eval/run.py ../ple-harness \
             --tasks "${{ inputs.task }}" \
             --attempts 1 \
             --model-base-url "${{ inputs.base_url }}" \
             --env-file ../ple-harness/.env \
             --out /home/runner/runs/ci 2>&1 | tail -120
+          rc=${PIPESTATUS[0]}
+          echo "eval exit code: $rc (0 分不算作业失败，产物照常上传)"
+          exit 0
 
       - name: 上传结果
         if: always()
