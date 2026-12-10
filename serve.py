@@ -491,6 +491,13 @@ async def agent(session, messages, tools, until, final=False):
       timeout = min(WRAP_UP_SEC, left)
     else:
       timeout = left - until
+    # 图片只在被看见的那一轮发送；之后的轮次换成占位，否则每轮重传几 MB base64
+    for m in messages[:-2]:
+      c = m.get("content")
+      if isinstance(c, list):
+        for i, part in enumerate(c):
+          if isinstance(part, dict) and part.get("type") == "image_url":
+            c[i] = {"type": "text", "text": "[image seen earlier; call view_image again if needed]"}
     try:
       reply = await asyncio.wait_for(
           client.chat.completions.create(
