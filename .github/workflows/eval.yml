@@ -28,6 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 清磁盘（runner 盘小，5 个任务会写满：2026-12-16 实测 No space left on device）
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /usr/local/.ghcup \
+            /opt/hostedtoolcache/Java_Adopt_jdk 2>/dev/null || true
+          sudo apt-get clean 2>/dev/null || true
+          docker system prune -af 2>/dev/null || true
+          df -h / | tail -1
+
       - name: 磁盘与 Docker
         run: |
           df -h / | tail -1
